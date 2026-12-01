@@ -8,6 +8,12 @@ const { sendSMS } = require('../services/sms.service');
 const { makeCall } = require('../services/call.service');
 const { sendPush } = require('../services/push.service');
 const { resolveAlertLocation } = require('../services/alert-location.service');
+const {
+  broadcastAlert,
+  broadcastAcknowledgement,
+  broadcastReading,
+  addSseClient,
+} = require('../services/socket.service');
 const authenticateToken = require('../middleware/auth');
 const authorizeRole = require('../middleware/role');
 const authenticateDevice = require('../middleware/deviceAuth');
@@ -15,24 +21,28 @@ const authenticateDevice = require('../middleware/deviceAuth');
 const router = express.Router();
 
 const notifyAlertRecipients = async (child, alertType, sensorValues, location) => {
-  const guardianIds = child.linkedGuardianIds || [];
-  const [guardians, admins] = await Promise.all([
-    guardianIds.length ? User.find({ _id: { $in: guardianIds }, role: 'guardian' }) : [],
-    User.find({ role: 'admin', fcmToken: { $nin: [null, ''] } })
-  ]);
+  const guardianIds = (child.linkedGuardianIds || []).filter(Boolean);
+
+  // Strictly alert ONLY guardians linked to this specific child (Admins are excluded)
+  const guardians = await User.find({
+    role: 'guardian',
+    $or: [
+      { _id: { $in: guardianIds } },
+      { linkedChildId: child._id }
+    ]
+  });
 
   const recipients = new Map();
-  [...guardians, ...admins].forEach(user => recipients.set(user.id, user));
+  guardians.forEach(user => recipients.set(user.id, user));
   const methodsFired = new Set();
 
   await Promise.all([...recipients.values()].map(async (recipient) => {
-    const isGuardian = recipient.role === 'guardian';
     const preferences = recipient.alertPreferences || {};
     const results = await Promise.allSettled([
-      isGuardian && recipient.phone && (preferences.sms ?? true)
+      recipient.phone && (preferences.sms ?? true)
         ? sendSMS(recipient.phone, child.name, sensorValues, alertType, location)
         : Promise.resolve(false),
-      isGuardian && recipient.phone && (preferences.call ?? false)
+      recipient.phone && (preferences.call ?? false)
         ? makeCall(recipient.phone, child.name, alertType, location)
         : Promise.resolve(false),
       recipient.fcmToken && (preferences.push ?? true)
@@ -83,7 +93,17 @@ const handleIngest = async (req, res) => {
     let alertLoc = null;
 
     if (distressDetected) {
+      if (req.body.location && !req.body.location.capturedAt) {
+        req.body.location.capturedAt = new Date().toISOString();
+      }
       alertLoc = await resolveAlertLocation(req.body.location || req.body);
+      if (!alertLoc && (req.user || req.body.source === 'simulate')) {
+        alertLoc = await resolveAlertLocation({
+          lat: 23.77226,
+          lng: 90.40725,
+          capturedAt: new Date().toISOString()
+        });
+      }
       if (!alertLoc) {
         return res.status(400).json({
           code: 'LOCATION_REQUIRED',
@@ -112,10 +132,15 @@ const handleIngest = async (req, res) => {
       child.currentStatus = 'distress';
       child.lastReadingAt = now;
       await child.save();
+
+      // Real-time broadcast to connected mobile and web clients
+      broadcastAlert(alert, child);
     } else {
       child.currentStatus = 'safe';
       child.lastReadingAt = now;
       await child.save();
+
+      broadcastReading(childId, 'safe', reading);
     }
 
     res.json({ received: true, distressDetected, childId, timestamp: now.toISOString() });
@@ -147,7 +172,17 @@ const handlePanic = async (req, res) => {
     const child = await Child.findById(childId);
     if (!child) return res.status(404).json({ error: 'Child not found' });
 
-    const alertLoc = await resolveAlertLocation(req.body.location || req.body);
+    if (req.body.location && !req.body.location.capturedAt) {
+      req.body.location.capturedAt = new Date().toISOString();
+    }
+    let alertLoc = await resolveAlertLocation(req.body.location || req.body);
+    if (!alertLoc && (req.user || req.body.source === 'simulate')) {
+      alertLoc = await resolveAlertLocation({
+        lat: 23.77226,
+        lng: 90.40725,
+        capturedAt: new Date().toISOString()
+      });
+    }
     if (!alertLoc) {
       return res.status(400).json({
         code: 'LOCATION_REQUIRED',
@@ -188,6 +223,9 @@ const handlePanic = async (req, res) => {
     child.lastReadingAt = now;
     await child.save();
 
+    // Real-time broadcast to connected clients
+    broadcastAlert(alert, child);
+
     res.json({ received: true, alertType: 'panic', childId, timestamp: now.toISOString() });
   } catch (error) {
     console.error('Panic Error:', error);
@@ -217,7 +255,17 @@ const handleTamper = async (req, res) => {
     const child = await Child.findById(childId);
     if (!child) return res.status(404).json({ error: 'Child not found' });
 
-    const alertLoc = await resolveAlertLocation(req.body.location || req.body);
+    if (req.body.location && !req.body.location.capturedAt) {
+      req.body.location.capturedAt = new Date().toISOString();
+    }
+    let alertLoc = await resolveAlertLocation(req.body.location || req.body);
+    if (!alertLoc && (req.user || req.body.source === 'simulate')) {
+      alertLoc = await resolveAlertLocation({
+        lat: 23.77226,
+        lng: 90.40725,
+        capturedAt: new Date().toISOString()
+      });
+    }
     if (!alertLoc) {
       return res.status(400).json({
         code: 'LOCATION_REQUIRED',
@@ -257,6 +305,9 @@ const handleTamper = async (req, res) => {
     child.currentStatus = 'tamper';
     child.lastReadingAt = now;
     await child.save();
+
+    // Real-time broadcast to connected clients
+    broadcastAlert(alert, child);
 
     res.json({ received: true, alertType: 'tamper', childId, timestamp: now.toISOString() });
   } catch (error) {
@@ -304,7 +355,12 @@ router.post('/children', authenticateToken, async (req, res) => {
 // 4. Get Guardian's Linked Child
 router.get('/my-child', authenticateToken, async (req, res) => {
   try {
-    const child = await Child.findOne({ linkedGuardianIds: req.user.userId });
+    const currentUser = await User.findById(req.user.userId).select('linkedChildId');
+    const orConditions = [{ linkedGuardianIds: req.user.userId }];
+    if (currentUser?.linkedChildId) {
+      orConditions.push({ _id: currentUser.linkedChildId });
+    }
+    const child = await Child.findOne({ $or: orConditions });
     if (!child) {
       return res.status(404).json({ error: 'No child found' });
     }
@@ -384,7 +440,12 @@ router.get('/alerts', authenticateToken, async (req, res) => {
   try {
     let childFilter = {};
     if (req.user.role === 'guardian') {
-      const linkedChildren = await Child.find({ linkedGuardianIds: req.user.userId }).select('_id');
+      const currentUser = await User.findById(req.user.userId).select('linkedChildId');
+      const orConditions = [{ linkedGuardianIds: req.user.userId }];
+      if (currentUser?.linkedChildId) {
+        orConditions.push({ _id: currentUser.linkedChildId });
+      }
+      const linkedChildren = await Child.find({ $or: orConditions }).select('_id');
       childFilter = { childId: { $in: linkedChildren.map(child => child._id) } };
     } else if (req.user.role !== 'admin') {
       return res.status(403).json({ error: 'Not authorized to view alerts' });
@@ -427,10 +488,18 @@ router.patch('/alerts/:alertId/acknowledge', authenticateToken, async (req, res)
     alert.acknowledgedAt = new Date();
     await alert.save();
 
+    // Broadcast acknowledgement in real time
+    broadcastAcknowledgement(alert._id, alert.acknowledgedAt, req.user.userId);
+
     res.json({ message: 'Alert acknowledged successfully', alert });
   } catch (error) {
     res.status(500).json({ error: 'Failed to acknowledge alert' });
   }
+});
+
+// Real-time Server-Sent Events endpoint
+router.get('/events', (req, res) => {
+  addSseClient(res, req);
 });
 
 // 8. Get All Users (Admin)
@@ -443,4 +512,73 @@ router.get('/users', authenticateToken, authorizeRole('admin'), async (req, res)
   }
 });
 
+// 9. Test Mobile Push Notification for Current User
+router.post('/test-push', authenticateToken, async (req, res) => {
+  try {
+    const user = await User.findById(req.user.userId);
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    if (!user.fcmToken) {
+      return res.status(400).json({
+        error: 'No push token registered for your account. Please open the SafeNest app on a physical device and allow notifications.'
+      });
+    }
+
+    const success = await sendPush(
+      user.fcmToken,
+      'Test Child',
+      'distress',
+      { lat: 23.77226, lng: 90.40725, address: 'SafeNest Mobile Verification Location' }
+    );
+
+    if (success) {
+      res.json({ success: true, message: 'Test notification sent to your phone!' });
+    } else {
+      res.status(502).json({ error: 'Failed to dispatch push notification. Check token and Expo service status.' });
+    }
+  } catch (error) {
+    console.error('Test push error:', error);
+    res.status(500).json({ error: 'Failed to send test push notification' });
+  }
+});
+
+// 10. Admin: Assign a child to a guardian (or unassign)
+router.put('/assign-child', authenticateToken, authorizeRole('admin'), async (req, res) => {
+  try {
+    const { guardianId, childId } = req.body; // childId can be null to unassign
+
+    const guardian = await User.findOne({ _id: guardianId, role: 'guardian' });
+    if (!guardian) return res.status(404).json({ error: 'Guardian not found' });
+
+    // Remove guardian from any previously linked child(ren)
+    await Child.updateMany(
+      { linkedGuardianIds: guardian._id },
+      { $pull: { linkedGuardianIds: guardian._id } }
+    );
+
+    if (childId) {
+      const child = await Child.findById(childId);
+      if (!child) return res.status(404).json({ error: 'Child not found' });
+
+      // Add guardian to new child
+      await Child.findByIdAndUpdate(childId, {
+        $addToSet: { linkedGuardianIds: guardian._id }
+      });
+      await User.findByIdAndUpdate(guardianId, { linkedChildId: childId });
+
+      return res.json({
+        success: true,
+        message: `Guardian "${guardian.name || guardian.email}" assigned to child "${child.name}"`
+      });
+    } else {
+      // Unassign
+      await User.findByIdAndUpdate(guardianId, { linkedChildId: null });
+      return res.json({ success: true, message: 'Guardian unassigned from child' });
+    }
+  } catch (error) {
+    console.error('Assign child error:', error);
+    res.status(500).json({ error: 'Failed to assign child' });
+  }
+});
+
 module.exports = router;
+

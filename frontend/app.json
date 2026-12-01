@@ -12,6 +12,12 @@
     "android": {
       "package": "com.safenest.app",
       "usesCleartextTraffic": true,
+      "permissions": [
+        "RECEIVE_BOOT_COMPLETED",
+        "VIBRATE",
+        "WAKE_LOCK",
+        "POST_NOTIFICATIONS"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -27,7 +33,8 @@
         "expo-notifications",
         {
           "icon": "./assets/icon.png",
-          "color": "#1A73E8",
+          "color": "#EF4444",
+          "defaultChannel": "emergency_alerts",
           "sounds": []
         }
       ],

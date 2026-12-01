@@ -162,6 +162,7 @@ router.post('/login', async (req, res) => {
         emergencyContactPhone: user.emergencyContactPhone,
         homeAddress,
         homeLocation,
+        linkedChildId: user.linkedChildId,
         consentGiven: user.consentGiven,
         consentGivenAt: user.consentGivenAt,
       },

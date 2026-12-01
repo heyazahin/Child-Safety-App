@@ -10,18 +10,30 @@ export const AuthProvider = ({ children }) => {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    startSignedOut();
+    loadSavedSession();
   }, []);
 
-  const startSignedOut = async () => {
+  const loadSavedSession = async () => {
     try {
-      await Promise.all([
-        safeStorage.removeItem('token'),
-        safeStorage.removeItem('role'),
-        safeStorage.removeItem('user'),
+      const [savedToken, savedRole, savedUser] = await Promise.all([
+        safeStorage.getItem('token'),
+        safeStorage.getItem('role'),
+        safeStorage.getItem('user'),
       ]);
+
+      if (savedToken && savedRole) {
+        setToken(savedToken);
+        setRole(savedRole);
+        if (savedUser) {
+          try {
+            setUser(JSON.parse(savedUser));
+          } catch (_) {
+            setUser(null);
+          }
+        }
+      }
     } catch (error) {
-      console.error('Error clearing saved session:', error);
+      console.error('Error restoring saved session:', error);
     } finally {
       setLoading(false);
     }

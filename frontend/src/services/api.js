@@ -1,25 +1,85 @@
 import axios from 'axios';
 import safeStorage from '../utils/storage';
 import { Platform } from 'react-native';
+import Constants from 'expo-constants';
 
-// Dynamically handle Web (localhost/hostname) vs Physical Phone (LAN IP)
-const LOCAL_IP = '192.168.0.101';
+const DEFAULT_LOCAL_IP = '192.168.0.101';
+const DEFAULT_PORT = '5000';
 
-const getBaseUrl = () => {
+let cachedApiUrl = null;
+
+export const getDefaultApiUrl = () => {
+  if (process.env.EXPO_PUBLIC_API_URL) {
+    return process.env.EXPO_PUBLIC_API_URL.replace(/\/+$/, '');
+  }
+
   if (Platform.OS === 'web') {
     const hostname = (typeof window !== 'undefined' && window.location && window.location.hostname)
       ? window.location.hostname
       : 'localhost';
-    return `http://${hostname}:5000/api`;
+    return `http://${hostname}:${DEFAULT_PORT}/api`;
   }
-  return `http://${LOCAL_IP}:5000/api`;
+
+  const hostUri = Constants?.expoConfig?.hostUri || Constants?.manifest2?.extra?.expoGo?.debuggerHost;
+  if (hostUri) {
+    const ip = hostUri.split(':')[0];
+    if (ip && ip !== 'localhost' && ip !== '127.0.0.1') {
+      return `http://${ip}:${DEFAULT_PORT}/api`;
+    }
+  }
+
+  return `http://${DEFAULT_LOCAL_IP}:${DEFAULT_PORT}/api`;
+};
+
+export const getApiUrl = async () => {
+  if (cachedApiUrl) return cachedApiUrl;
+  try {
+    const custom = await safeStorage.getItem('custom_api_url');
+    if (custom && typeof custom === 'string' && custom.trim().length > 0) {
+      cachedApiUrl = custom.trim().replace(/\/+$/, '');
+      return cachedApiUrl;
+    }
+  } catch (_) {}
+  cachedApiUrl = getDefaultApiUrl();
+  return cachedApiUrl;
+};
+
+export const setApiUrl = async (newUrl) => {
+  if (!newUrl || typeof newUrl !== 'string' || !newUrl.trim()) {
+    cachedApiUrl = getDefaultApiUrl();
+    await safeStorage.removeItem('custom_api_url');
+  } else {
+    let clean = newUrl.trim().replace(/\/+$/, '');
+    if (!clean.endsWith('/api')) {
+      clean = `${clean}/api`;
+    }
+    cachedApiUrl = clean;
+    await safeStorage.setItem('custom_api_url', clean);
+  }
+  api.defaults.baseURL = cachedApiUrl;
+  return cachedApiUrl;
+};
+
+export const getWebSocketUrl = async () => {
+  try {
+    const currentBase = await getApiUrl();
+    const clean = currentBase.replace(/\/api\/?$/, '');
+    if (clean.startsWith('https://')) {
+      return clean.replace(/^https:\/\//, 'wss://') + '/ws';
+    }
+    return clean.replace(/^http:\/\//, 'ws://') + '/ws';
+  } catch (_) {
+    return 'ws://localhost:5000/ws';
+  }
 };
 
 const api = axios.create({
-  baseURL: getBaseUrl(),
+  baseURL: getDefaultApiUrl(),
+  timeout: 15000,
 });
 
 api.interceptors.request.use(async (config) => {
+  config.baseURL = await getApiUrl();
   const token = await safeStorage.getItem('token');
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
@@ -142,4 +202,14 @@ export const getAllAlerts = async () => {
   }
 };
 
+export const testPushNotification = async () => {
+  const response = await api.post('/data/test-push');
+  return response.data;
+};
+
 export default api;
+
+export const assignChildToGuardian = async (guardianId, childId) => {
+  const response = await api.put('/data/assign-child', { guardianId, childId });
+  return response.data;
+};

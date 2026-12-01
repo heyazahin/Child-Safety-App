@@ -8,11 +8,13 @@ import AlertHistoryScreen from '../screens/guardian/AlertHistoryScreen';
 import GuardianSettingsScreen from '../screens/guardian/GuardianSettingsScreen';
 import { COLORS } from '../theme';
 import { LanguageContext } from '../context/LanguageContext';
+import { AlertContext } from '../context/AlertContext';
 
 const Tab = createBottomTabNavigator();
 
 export default function GuardianNavigator() {
   const { t } = useContext(LanguageContext);
+  const { unreadCount } = useContext(AlertContext);
 
   return (
     <Tab.Navigator
@@ -59,7 +61,11 @@ export default function GuardianNavigator() {
       <Tab.Screen
         name="Alerts"
         component={AlertHistoryScreen}
-        options={{ tabBarLabel: t('tabAlerts') }}
+        options={{
+          tabBarLabel: t('tabAlerts'),
+          tabBarBadge: unreadCount > 0 ? unreadCount : undefined,
+          tabBarBadgeStyle: { backgroundColor: COLORS.distress, fontSize: 10, color: '#FFFFFF' },
+        }}
       />
       <Tab.Screen
         name="Settings"

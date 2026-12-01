@@ -2,21 +2,30 @@ import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const memoryStorage = new Map();
+const SESSION_KEYS = new Set(['token', 'role', 'user']);
+
+function getWebStore(key) {
+  if (typeof window === 'undefined') return null;
+  if (SESSION_KEYS.has(key) && window.sessionStorage) {
+    return window.sessionStorage;
+  }
+  return window.localStorage || null;
+}
 
 const safeStorage = {
   getItem: async (key) => {
     try {
       if (Platform.OS === 'web') {
-        if (typeof window !== 'undefined' && window.localStorage) {
-          return window.localStorage.getItem(key);
-        }
+        const store = getWebStore(key);
+        if (store) return store.getItem(key);
         return memoryStorage.get(key) || null;
       }
       return await AsyncStorage.getItem(key);
     } catch (e) {
-      if (typeof window !== 'undefined' && window.localStorage) {
+      if (Platform.OS === 'web') {
         try {
-          return window.localStorage.getItem(key);
+          const store = getWebStore(key);
+          if (store) return store.getItem(key);
         } catch (_) {}
       }
       return memoryStorage.get(key) || null;
@@ -26,8 +35,9 @@ const safeStorage = {
   setItem: async (key, value) => {
     try {
       if (Platform.OS === 'web') {
-        if (typeof window !== 'undefined' && window.localStorage) {
-          window.localStorage.setItem(key, value);
+        const store = getWebStore(key);
+        if (store) {
+          store.setItem(key, value);
           return;
         }
         memoryStorage.set(key, value);
@@ -35,10 +45,13 @@ const safeStorage = {
       }
       await AsyncStorage.setItem(key, value);
     } catch (e) {
-      if (typeof window !== 'undefined' && window.localStorage) {
+      if (Platform.OS === 'web') {
         try {
-          window.localStorage.setItem(key, value);
-          return;
+          const store = getWebStore(key);
+          if (store) {
+            store.setItem(key, value);
+            return;
+          }
         } catch (_) {}
       }
       memoryStorage.set(key, value);
@@ -48,8 +61,9 @@ const safeStorage = {
   removeItem: async (key) => {
     try {
       if (Platform.OS === 'web') {
-        if (typeof window !== 'undefined' && window.localStorage) {
-          window.localStorage.removeItem(key);
+        const store = getWebStore(key);
+        if (store) {
+          store.removeItem(key);
           return;
         }
         memoryStorage.delete(key);
@@ -57,10 +71,13 @@ const safeStorage = {
       }
       await AsyncStorage.removeItem(key);
     } catch (e) {
-      if (typeof window !== 'undefined' && window.localStorage) {
+      if (Platform.OS === 'web') {
         try {
-          window.localStorage.removeItem(key);
-          return;
+          const store = getWebStore(key);
+          if (store) {
+            store.removeItem(key);
+            return;
+          }
         } catch (_) {}
       }
       memoryStorage.delete(key);
@@ -70,8 +87,9 @@ const safeStorage = {
   clear: async () => {
     try {
       if (Platform.OS === 'web') {
-        if (typeof window !== 'undefined' && window.localStorage) {
-          window.localStorage.clear();
+        if (typeof window !== 'undefined') {
+          if (window.sessionStorage) window.sessionStorage.clear();
+          if (window.localStorage) window.localStorage.clear();
           return;
         }
         memoryStorage.clear();
@@ -79,9 +97,10 @@ const safeStorage = {
       }
       await AsyncStorage.clear();
     } catch (e) {
-      if (typeof window !== 'undefined' && window.localStorage) {
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
         try {
-          window.localStorage.clear();
+          if (window.sessionStorage) window.sessionStorage.clear();
+          if (window.localStorage) window.localStorage.clear();
           return;
         } catch (_) {}
       }

@@ -6,11 +6,13 @@ import VitalsTrend from '../../components/VitalsTrend';
 import { getMyChild, getReadingHistory } from '../../services/api';
 import { AuthContext } from '../../context/AuthContext';
 import { LanguageContext } from '../../context/LanguageContext';
+import { AlertContext } from '../../context/AlertContext';
 import { COLORS } from '../../theme';
 
 export default function GuardianDashboard() {
   const { user } = useContext(AuthContext);
   const { t, language } = useContext(LanguageContext);
+  const { latestIncomingAlert } = useContext(AlertContext);
 
   const [child, setChild] = useState(null);
   const [reading, setReading] = useState(null);
@@ -44,6 +46,12 @@ export default function GuardianDashboard() {
   useEffect(() => {
     fetchData();
   }, []);
+
+  useEffect(() => {
+    if (latestIncomingAlert) {
+      fetchData();
+    }
+  }, [latestIncomingAlert]);
 
   const isDistress = child?.currentStatus?.toLowerCase() === 'distress';
   const greeting = language === 'bn' ? 'শুভ দিন,' : 'Good morning,';

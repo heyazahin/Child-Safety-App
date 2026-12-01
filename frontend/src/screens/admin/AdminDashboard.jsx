@@ -1,28 +1,28 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useContext } from 'react';
 import { View, Text, StyleSheet, ScrollView, RefreshControl, TouchableOpacity } from 'react-native';
 import TopHeader from '../../components/TopHeader';
 import AlertCard from '../../components/AlertCard';
-import { getAllChildren, getAllUsers, getAllAlerts } from '../../services/api';
+import { getAllChildren, getAllUsers } from '../../services/api';
 import { COLORS } from '../../theme';
+import { AlertContext } from '../../context/AlertContext';
 
 export default function AdminDashboard({ navigation }) {
   const [childrenCount, setChildrenCount] = useState(0);
   const [usersCount, setUsersCount] = useState(0);
-  const [alertsCount, setAlertsCount] = useState(0);
-  const [recentAlerts, setRecentAlerts] = useState([]);
+  const { alerts, fetchAlerts } = useContext(AlertContext);
   const [refreshing, setRefreshing] = useState(false);
 
   const fetchAdminStats = async () => {
     try {
       setRefreshing(true);
-      const children = await getAllChildren();
-      const users = await getAllUsers();
-      const alerts = await getAllAlerts();
+      const [children, users] = await Promise.all([
+        getAllChildren(),
+        getAllUsers(),
+      ]);
+      fetchAlerts();
 
       setChildrenCount(children.length);
       setUsersCount(users.length);
-      setAlertsCount(alerts.length);
-      setRecentAlerts(alerts.slice(0, 3));
     } catch (error) {
       console.error('Error fetching admin overview:', error);
     } finally {
@@ -33,6 +33,9 @@ export default function AdminDashboard({ navigation }) {
   useEffect(() => {
     fetchAdminStats();
   }, []);
+
+  const alertsCount = alerts.filter(a => !a.acknowledgedAt).length;
+  const recentAlerts = alerts.slice(0, 3);
 
   return (
     <View style={styles.screen}>

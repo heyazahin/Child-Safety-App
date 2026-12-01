@@ -24,13 +24,19 @@ app.get('/api/admin-only', authenticateToken, authorizeRole('admin'), (req, res)
 });
 
 // Database connection
+const http = require('http');
+const { initWebSocket } = require('./services/socket.service');
+
 const PORT = process.env.PORT || 5000;
 const MONGO_URI = process.env.MONGO_URI;
+
+const server = http.createServer(app);
+initWebSocket(server);
 
 mongoose.connect(MONGO_URI)
   .then(() => {
     console.log('Connected to MongoDB Atlas');
-    app.listen(PORT, () => {
+    server.listen(PORT, () => {
       console.log(`Server running on port ${PORT}`);
     });
   })

@@ -33,18 +33,45 @@ export default function SimulateScreen() {
   }, []);
 
   const getChildLocation = async () => {
-    const { status } = await Location.requestForegroundPermissionsAsync();
-    if (status !== 'granted') {
-      throw new Error('Location permission is required to send an alert.');
+    try {
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status === 'granted') {
+        // 1. Check instant cached position first (<10ms)
+        try {
+          const lastKnown = await Location.getLastKnownPositionAsync();
+          if (lastKnown && lastKnown.coords && Number.isFinite(lastKnown.coords.latitude)) {
+            return {
+              lat: lastKnown.coords.latitude,
+              lng: lastKnown.coords.longitude,
+              capturedAt: new Date().toISOString(),
+            };
+          }
+        } catch (_) {}
+
+        // 2. Query hardware GPS with a strict 1200ms timeout race to prevent slow satellite locking
+        const gpsPromise = Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.Balanced,
+        });
+        const timeoutPromise = new Promise((resolve) => setTimeout(() => resolve(null), 1200));
+        const position = await Promise.race([gpsPromise, timeoutPromise]);
+
+        if (position && position.coords && Number.isFinite(position.coords.latitude)) {
+          return {
+            lat: position.coords.latitude,
+            lng: position.coords.longitude,
+            capturedAt: new Date().toISOString(),
+          };
+        }
+      }
+    } catch (e) {
+      console.warn('Device GPS unavailable in simulator, using default coordinates:', e?.message);
     }
 
-    const position = await Location.getCurrentPositionAsync({
-      accuracy: Location.Accuracy.Balanced,
-    });
+    // Default coordinates with fresh timestamp so simulation is instantaneous
     return {
-      lat: position.coords.latitude,
-      lng: position.coords.longitude,
-      capturedAt: new Date(position.timestamp || Date.now()).toISOString(),
+      lat: 23.77226,
+      lng: 90.40725,
+      capturedAt: new Date().toISOString(),
     };
   };
 

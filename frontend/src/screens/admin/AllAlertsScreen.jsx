@@ -1,45 +1,25 @@
-import React, { useState, useEffect, useContext } from 'react';
+import React, { useState, useContext } from 'react';
 import { View, Text, StyleSheet, FlatList, RefreshControl, TouchableOpacity } from 'react-native';
 import TopHeader from '../../components/TopHeader';
 import AlertCard from '../../components/AlertCard';
-import { getAllAlerts, acknowledgeAlert } from '../../services/api';
 import { COLORS } from '../../theme';
 import { LanguageContext } from '../../context/LanguageContext';
+import { AlertContext } from '../../context/AlertContext';
 
 export default function AllAlertsScreen() {
-  const { t, language } = useContext(LanguageContext);
-  const [alerts, setAlerts] = useState([]);
+  const { language } = useContext(LanguageContext);
+  const { alerts, unreadCount, loading, fetchAlerts, acknowledgeAlert: ctxAcknowledge } = useContext(AlertContext);
   const [filter, setFilter] = useState('All'); // 'All', 'Distress', 'Panic', 'Tamper'
-  const [refreshing, setRefreshing] = useState(false);
-
-  const fetchAlerts = async () => {
-    try {
-      setRefreshing(true);
-      const data = await getAllAlerts();
-      setAlerts(data);
-    } catch (error) {
-      console.error('Error fetching all alerts:', error);
-    } finally {
-      setRefreshing(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchAlerts();
-  }, []);
 
   const handleAcknowledge = async (alertId) => {
     try {
-      await acknowledgeAlert(alertId);
-      fetchAlerts();
+      await ctxAcknowledge(alertId);
     } catch (error) {
-      console.error(error);
+      console.error('Failed to acknowledge alert:', error);
     }
   };
 
-  const unreadCount = alerts.filter(a => !a.acknowledgedAt).length;
-
-  // Panic alerts always sorted at top
+  // Panic alerts always sorted at top, then by triggeredAt desc
   const sortedAlerts = [...alerts].sort((a, b) => {
     const typeA = a.alertType || 'distress';
     const typeB = b.alertType || 'distress';
@@ -62,7 +42,7 @@ export default function AllAlertsScreen() {
     <View style={styles.screen}>
       <TopHeader
         title="ALL SYSTEM ALERTS"
-        subtitle="Global distress logs"
+        subtitle="Global distress logs (Real-time)"
         badge={
           unreadCount > 0 ? (
             <View style={styles.amberBadge}>
@@ -105,7 +85,7 @@ export default function AllAlertsScreen() {
           renderItem={({ item }) => (
             <AlertCard alert={item} onAcknowledge={handleAcknowledge} showGuardianName />
           )}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={fetchAlerts} tintColor={COLORS.mint} />}
+          refreshControl={<RefreshControl refreshing={loading} onRefresh={fetchAlerts} tintColor={COLORS.mint} />}
           ListEmptyComponent={
             <Text style={styles.emptyText}>NO ALERTS LOGGED IN SYSTEM</Text>
           }
@@ -153,7 +133,7 @@ const styles = StyleSheet.create({
     borderColor: COLORS.primary,
   },
   chipText: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
     color: COLORS.textSecondary,
   },
@@ -163,9 +143,8 @@ const styles = StyleSheet.create({
   emptyText: {
     textAlign: 'center',
     color: COLORS.textMuted,
-    fontFamily: COLORS.fontMono,
     marginTop: 40,
-    fontSize: 10,
-    letterSpacing: 1,
+    fontSize: 14,
+    fontWeight: '600',
   },
 });

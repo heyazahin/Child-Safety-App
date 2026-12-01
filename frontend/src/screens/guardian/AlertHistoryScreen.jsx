@@ -1,38 +1,20 @@
-import React, { useState, useEffect, useContext } from 'react';
+import React, { useState, useContext } from 'react';
 import { View, Text, StyleSheet, FlatList, RefreshControl, TouchableOpacity, Alert } from 'react-native';
 import TopHeader from '../../components/TopHeader';
 import AlertCard from '../../components/AlertCard';
-import { getAlertHistory, acknowledgeAlert } from '../../services/api';
 import { COLORS } from '../../theme';
 import { LanguageContext } from '../../context/LanguageContext';
+import { AlertContext } from '../../context/AlertContext';
 
 export default function AlertHistoryScreen() {
   const { t, language } = useContext(LanguageContext);
-  const [alerts, setAlerts] = useState([]);
+  const { alerts, loading, fetchAlerts, acknowledgeAlert: ctxAcknowledge } = useContext(AlertContext);
   const [filter, setFilter] = useState('All'); // 'All', 'Unread', 'Critical'
-  const [refreshing, setRefreshing] = useState(false);
-
-  const fetchAlerts = async () => {
-    try {
-      setRefreshing(true);
-      const data = await getAlertHistory();
-      setAlerts(data);
-    } catch (error) {
-      console.error('Error fetching alerts:', error);
-    } finally {
-      setRefreshing(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchAlerts();
-  }, []);
 
   const handleAcknowledge = async (alertId) => {
     try {
-      await acknowledgeAlert(alertId);
+      await ctxAcknowledge(alertId);
       Alert.alert(t('acknowledged'), language === 'bn' ? 'সংকেতটি গ্রহণ করা হয়েছে।' : 'Alert acknowledged.');
-      fetchAlerts();
     } catch (error) {
       Alert.alert('Error', language === 'bn' ? 'ত্রুটি ঘটেছে।' : 'Failed to acknowledge alert');
     }
@@ -48,7 +30,7 @@ export default function AlertHistoryScreen() {
     <View style={styles.screen}>
       <TopHeader
         title={t('tabAlerts')}
-        subtitle={language === 'bn' ? 'জরুরি সংকেত হিস্ট্রি' : 'Monitor and acknowledge vital anomalies'}
+        subtitle={language === 'bn' ? 'জরুরি সংকেত হিস্ট্রি (রিয়েল-টাইম)' : 'Real-time vital anomaly monitoring'}
       />
 
       <View style={styles.container}>
@@ -80,7 +62,7 @@ export default function AlertHistoryScreen() {
           renderItem={({ item }) => (
             <AlertCard alert={item} onAcknowledge={handleAcknowledge} />
           )}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={fetchAlerts} tintColor={COLORS.mint} />}
+          refreshControl={<RefreshControl refreshing={loading} onRefresh={fetchAlerts} tintColor={COLORS.mint} />}
           ListEmptyComponent={
             <Text style={styles.emptyText}>
               {language === 'bn' ? 'কোন জরুরি সংকেত নেই' : 'NO ALERTS LOGGED IN SYSTEM'}

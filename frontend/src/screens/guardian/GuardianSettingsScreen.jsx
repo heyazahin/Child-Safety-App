@@ -1,9 +1,10 @@
 import React, { useContext, useState, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Switch, Alert, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Switch, Alert, ActivityIndicator, Platform } from 'react-native';
 import TopHeader from '../../components/TopHeader';
 import { AuthContext } from '../../context/AuthContext';
 import { LanguageContext } from '../../context/LanguageContext';
-import { getAlertPreferences, getMyChild, updateAlertPreferences } from '../../services/api';
+import { getAlertPreferences, getMyChild, updateAlertPreferences, testPushNotification } from '../../services/api';
+import { scheduleLocalAlertNotification, isRunningInExpoGo } from '../../hooks/usePushNotifications';
 import { COLORS } from '../../theme';
 
 export default function GuardianSettingsScreen() {
@@ -13,6 +14,43 @@ export default function GuardianSettingsScreen() {
   const [alertPreferences, setAlertPreferences] = useState({ push: true, sms: true, call: false });
   const [preferencesLoading, setPreferencesLoading] = useState(true);
   const [savingPreference, setSavingPreference] = useState(false);
+  const [testingNotification, setTestingNotification] = useState(false);
+
+  const handleTestNotification = async () => {
+    try {
+      setTestingNotification(true);
+      // Fire local notification immediately on mobile
+      if (Platform.OS !== 'web') {
+        await scheduleLocalAlertNotification({
+          childId: { name: child?.name || user?.name || 'Child' },
+          alertType: 'distress',
+          location: { address: 'SafeNest Mobile Alert Verification' },
+        });
+      }
+
+      // If running in development build, send remote push via backend
+      if (!isRunningInExpoGo()) {
+        await testPushNotification();
+      }
+
+      Alert.alert(
+        language === 'bn' ? 'সংকেত পাঠানো হয়েছে' : 'Alert Triggered',
+        language === 'bn'
+          ? 'পরীক্ষামূলক নোটিফিকেশন পাঠানো হয়েছে। আপনার ফোনের নোটিফিকেশন বার দেখুন।'
+          : isRunningInExpoGo()
+            ? 'Emergency test notification was sent! Check your phone notification tray. (Note: Remote cloud push delivery is simulated locally in Expo Go).'
+            : 'Emergency test notification was sent! Check your phone notification tray.'
+      );
+    } catch (error) {
+      console.warn('Test notification result:', error?.message);
+      Alert.alert(
+        'Test Notification',
+        error.response?.data?.error || error.message || 'Notification test finished.'
+      );
+    } finally {
+      setTestingNotification(false);
+    }
+  };
 
   useEffect(() => {
     getMyChild().then(setChild).catch(console.error);
@@ -179,6 +217,21 @@ export default function GuardianSettingsScreen() {
             <ActivityIndicator style={styles.preferenceLoader} color={COLORS.mint} />
           )}
         </View>
+
+        {/* Test Mobile Notification Button */}
+        <TouchableOpacity
+          style={styles.testNotificationBtn}
+          onPress={handleTestNotification}
+          disabled={testingNotification}
+        >
+          {testingNotification ? (
+            <ActivityIndicator color="#FFFFFF" size="small" />
+          ) : (
+            <Text style={styles.testNotificationText}>
+              🔔 {language === 'bn' ? 'মোবাইল নোটিফিকেশন পরীক্ষা করুন' : 'TEST MOBILE NOTIFICATION'}
+            </Text>
+          )}
+        </TouchableOpacity>
 
         {/* Linked Monitor Section matching Figma */}
         <Text style={styles.sectionTitle}>LINKED MONITOR</Text>
@@ -406,5 +459,19 @@ const styles = StyleSheet.create({
     color: COLORS.primary,
     fontSize: 15,
     fontWeight: '800',
+  },
+  testNotificationBtn: {
+    backgroundColor: COLORS.mint,
+    borderRadius: 12,
+    paddingVertical: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginVertical: 14,
+  },
+  testNotificationText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
+    letterSpacing: 0.5,
   },
 });

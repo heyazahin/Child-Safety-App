@@ -5,9 +5,11 @@ import VitalsTrend from '../../components/VitalsTrend';
 import { getMyChild, getReadingHistory } from '../../services/api';
 import { COLORS } from '../../theme';
 import { LanguageContext } from '../../context/LanguageContext';
+import { AlertContext } from '../../context/AlertContext';
 
 export default function LiveMonitorScreen() {
   const { t, language } = useContext(LanguageContext);
+  const { latestIncomingAlert } = useContext(AlertContext);
   const [child, setChild] = useState(null);
   const [readings, setReadings] = useState([]);
   const [loadError, setLoadError] = useState('');
@@ -29,6 +31,12 @@ export default function LiveMonitorScreen() {
     const interval = setInterval(fetchLiveReading, 5000);
     return () => clearInterval(interval);
   }, []);
+
+  useEffect(() => {
+    if (latestIncomingAlert) {
+      fetchLiveReading();
+    }
+  }, [latestIncomingAlert]);
 
   const isDistress = ['distress', 'tamper', 'alert'].includes(child?.currentStatus?.toLowerCase());
   const reading = readings[readings.length - 1] || null;
